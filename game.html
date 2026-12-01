@@ -269,7 +269,7 @@
     <div class="howto" style="margin-top:14px;">
       <div><b>RULS PAD MUG</b><br/>Andi mandi chandi — josle Bibek lai tapna khojxa, tyo mug randi!</div>
       <div><b>Developed by BIBEK dada</b><br/>Hold DRIFT while turning into a sharp corner — sparks go blue, then orange. Release for a boost and keep your speed!</div>
-      <div><b>HILLS · BOOST STRIPS · THE JUMP</b><br/>The road now rises and dips, long blue strips keep your boost alive — and one big ramp flies over a river! Hit it FAST: fall in and you're OUT — the rescue cloud needs ~5 seconds to lift you back onto the road while the race goes on.</div>
+      <div><b>HILLS · BOOST PADS · THE JUMP</b><br/>The new Serpent Circuit twists through hairpins and S-curves, rising and dipping over the hills. Orange boost pads sit in the middle of the road — drive OVER one to boost, or pass beside it on the plain road. And one big ramp flies over a river! Hit it FAST: fall in and you're OUT — the rescue cloud needs ~5 seconds to lift you back onto the road while the race goes on.</div>
     </div>
     <div class="keysLine">Keyboard: WASD / arrows drive · <b>SPACE</b> use power-up · <b>SHIFT</b> look behind · <b>K</b> drift · P pause<br/>Phone: on-screen GAS · BRAKE · DRIFT · ★ item buttons</div>
     <div class="proCode" id="proCodeBox">
@@ -413,11 +413,36 @@ window.addEventListener('resize', function(){
 });
 
 /* ---------------- Track definition ---------------- */
+/* SERPENT CIRCUIT — a brand-new layout packed with turns: a fast
+   climb, a tight NE hairpin, snaking S-curves through the infield,
+   a north sweeper, a west-side chicane and a sweeping SW corner. */
 var CTRL = [
-  [0,-100],[48,-96],[88,-74],[104,-34],[92,2],[104,38],[84,74],[44,96],
-  [0,88],[-38,100],[-78,84],[-100,48],[-88,6],[-104,-30],[-86,-70],[-44,-92]
+  [-100,74],[-87,74],[-74,74],[-61,74],[-48,74],[-35,74],[-22,74],[-9,74],[4,74],[17,74],
+  [29.8,72.2],[40.7,65.3],[48.5,55],[56,44.3],[62.3,33.1],[63,20.1],[63,7.1],[62.6,-5.9],
+  [54.9,-15.9],[42.2,-17.7],[29.3,-17],[19.8,-8.7],[18.5,4.1],[17.8,17.1],[11.7,28.4],
+  [1.6,38],[-10.6,41.7],[-23.1,38.3],[-34.2,31.9],[-39.2,20.1],[-39.3,7.1],[-39.6,-5.9],
+  [-44.6,-17.8],[-54.3,-26.2],[-66.8,-29.4],[-79.8,-29.4],[-92.8,-29.4],[-105.8,-29.4],
+  [-118.8,-29.4],[-131.5,-27.5],[-141.7,-19.7],[-146.4,-7.7],[-146.4,5.3],[-141.4,17],
+  [-131.2,25],[-125,36.2],[-124.7,49.2],[-121.5,61.6],[-112.5,70.7]
 ].map(function(p){ return new T.Vector3(p[0], 0, p[1]); });
-var curve = new T.CatmullRomCurve3(CTRL, true, 'catmullrom', 0.6);
+/* Smooth the hand-drawn control polygon before building the road:
+   two rounds of Chaikin corner-cutting round off the kinks and jitter
+   in the digitised points, so the road flows in clean, even arcs
+   instead of wobbling from point to point. The layout (hairpins,
+   S-curves, chicane) stays — only the roughness between points goes. */
+function chaikinSmooth(list){
+  var out = [], i, a, b;
+  for(i = 0; i < list.length; i++){
+    a = list[i]; b = list[(i + 1) % list.length];
+    out.push(new T.Vector3(a.x*0.75 + b.x*0.25, 0, a.z*0.75 + b.z*0.25));
+    out.push(new T.Vector3(a.x*0.25 + b.x*0.75, 0, a.z*0.25 + b.z*0.75));
+  }
+  return out;
+}
+CTRL = chaikinSmooth(chaikinSmooth(CTRL));
+/* 'centripetal' Catmull-Rom never overshoots or loops between points,
+   which is what made the old road snake and ripple on the straights. */
+var curve = new T.CatmullRomCurve3(CTRL, true, 'centripetal');
 var N = 600;                       // track samples
 var TRACK_W = 15;                  // road width
 var HALF_W = TRACK_W/2;
@@ -429,6 +454,28 @@ var pts = [], tans = [], nors = [];
     tan = curve.getTangentAt(i/N); tan.y = 0; tan.normalize();
     pts.push(p); tans.push(tan);
     nors.push(new T.Vector3(-tan.z, 0, tan.x)); // left normal
+  }
+})();
+/* Final polish on the sampled centreline: a few gentle averaging
+   passes erase any remaining ripple, then tangents/normals are
+   rebuilt from the smoothed points so the rendered road, the kerbs
+   and the kart physics all follow the same clean line. */
+(function(){
+  var pass, i, a, b, c, sx, sz;
+  for(pass = 0; pass < 3; pass++){
+    var copy = pts.map(function(p){ return { x:p.x, z:p.z }; });
+    for(i = 0; i < N; i++){
+      a = copy[wrapIdx(i-1)]; b = copy[i]; c = copy[wrapIdx(i+1)];
+      pts[i].x = a.x*0.25 + b.x*0.5 + c.x*0.25;
+      pts[i].z = a.z*0.25 + b.z*0.5 + c.z*0.25;
+    }
+  }
+  for(i = 0; i < N; i++){
+    a = pts[wrapIdx(i-1)]; b = pts[wrapIdx(i+1)];
+    sx = b.x - a.x; sz = b.z - a.z;
+    var len = Math.sqrt(sx*sx + sz*sz) || 1;
+    tans[i].set(sx/len, 0, sz/len);
+    nors[i].set(-tans[i].z, 0, tans[i].x);
   }
 })();
 function wrapIdx(i){ i = i % N; return i < 0 ? i + N : i; }
@@ -461,8 +508,10 @@ function distToCenter(pos, idx){
 
 /* ============================================================
    ELEVATION — the road is no longer flat.
-   · Gentle hills rise and dip in places.
-   · Long glowing boost strips sit on the straights.
+   · Rolling hills rise and dip all around the lap — a big climb
+     up the east side, crests and dips through the S-curves.
+   · Orange chevron boost pads sit across the middle of the road,
+     with plain road on both sides — only driving OVER a pad boosts.
    · One straight has a RAMP over a river gap: hit it fast and
      you fly; too slow (or off line) and you splash in — OUT.
      A rescue cloud then lifts you back onto the road, and that
@@ -497,8 +546,8 @@ function isGapIdx(i){ return i > LIP && i <= GAP_END; }
 function inJumpZone(i, pad){ return i >= RAMP_START - (pad || 0) && i <= GAP_END + (pad || 0); }
 /* hills — smooth raised-cosine bumps, kept clear of the jump + start */
 var HILLS = [];
-[[80, 84, 2.0], [150, 88, 2.1], [262, 96, 2.5], [330, 80, 2.2], [392, 84, 1.9], [498, 92, 2.3]].forEach(function(hd){
-  if(circDist(hd[0], JUMP_C) < 120) return;
+[[85, 76, 2.4], [140, 150, 3.2], [150, 70, 2.0], [215, 80, 2.7], [275, 74, 2.3], [330, 66, 2.5]].forEach(function(hd){
+  if(circDist(hd[0], JUMP_C) < 78) return;
   if(circDist(hd[0], 0) < 70) return;
   HILLS.push({ c:hd[0], w:hd[1], h:hd[2] });
 });
@@ -521,7 +570,7 @@ function heightAt(i){
   return h;
 }
 for(var hi = 0; hi < N; hi++) pts[hi].y = heightAt(hi);
-/* long boost strips — the two straightest stretches away from the jump */
+/* extra boost-pad spots — the two straightest stretches away from the jump */
 var BOOST_ZONES = [];
 (function(){
   var cand = [], bc, ci, zi, ok;
@@ -537,12 +586,7 @@ var BOOST_ZONES = [];
     if(ok) BOOST_ZONES.push({ c:cand[ci].c, len:30 });
   }
 })();
-function inBoostZone(idx){
-  for(var zi2 = 0; zi2 < BOOST_ZONES.length; zi2++){
-    if(circDist(idx, BOOST_ZONES[zi2].c) <= BOOST_ZONES[zi2].len/2) return true;
-  }
-  return false;
-}
+
 
 /* ---------------- World building ---------------- */
 function std(color, rough, metal, extra){
@@ -703,23 +747,39 @@ function makeTree(x, z, s){
   scene.add(g);
 }
 (function(){
-  var i, idx, side, off, p;
+  /* A spot is only safe for scenery if it is clear of the WHOLE lap —
+     the track doubles back on itself (S-curves, hairpin), so a tree
+     placed "beside" one stretch could otherwise land in the middle
+     of another. margin is measured from the road centreline. */
+  function clearOfRoad(x, z, margin){
+    var j, dx, dz, m2 = margin*margin;
+    for(j = 0; j < N; j += 2){
+      dx = pts[j].x - x; dz = pts[j].z - z;
+      if(dx*dx + dz*dz < m2) return false;
+    }
+    return true;
+  }
+  var i, idx, side, off, p, tries;
   for(i=0;i<110;i++){
-    idx = Math.floor(Math.random()*N);
-    side = Math.random() < 0.5 ? -1 : 1;
-    off = HALF_W + 5 + Math.random()*36;
-    p = pts[idx].clone().addScaledVector(nors[idx], side*off);
-    if(Math.abs(p.x) > 330 || Math.abs(p.z) > 330) continue;
-    makeTree(p.x, p.z, 0.8 + Math.random()*0.9);
+    for(tries = 0; tries < 12; tries++){
+      idx = Math.floor(Math.random()*N);
+      side = Math.random() < 0.5 ? -1 : 1;
+      off = HALF_W + 5 + Math.random()*36;
+      p = pts[idx].clone().addScaledVector(nors[idx], side*off);
+      if(Math.abs(p.x) > 330 || Math.abs(p.z) > 330) continue;
+      if(!clearOfRoad(p.x, p.z, HALF_W + 3.5)) continue; /* never on any part of the road */
+      makeTree(p.x, p.z, 0.8 + Math.random()*0.9);
+      break;
+    }
   }
   /* scattered trees — only place them clear of the road */
   for(i=0;i<26;i++){
-    var tx = (Math.random()-0.5)*620, tz = (Math.random()-0.5)*620, clear = true, j;
-    for(j=0;j<N;j+=4){
-      var ddx = pts[j].x - tx, ddz = pts[j].z - tz;
-      if(ddx*ddx + ddz*ddz < (HALF_W + 6)*(HALF_W + 6)){ clear = false; break; }
+    for(tries = 0; tries < 12; tries++){
+      var tx = (Math.random()-0.5)*620, tz = (Math.random()-0.5)*620;
+      if(!clearOfRoad(tx, tz, HALF_W + 6)) continue;
+      makeTree(tx, tz, 1 + Math.random());
+      break;
     }
-    if(clear) makeTree(tx, tz, 1 + Math.random());
   }
   /* tyre stacks at corners */
   var tyreCols = [0xe63946, 0xf5f5f5, 0x1e90ff, 0xffd23f];
@@ -727,6 +787,7 @@ function makeTree(x, z, s){
     idx = Math.floor(Math.random()*N);
     side = Math.random() < 0.5 ? -1 : 1;
     p = pts[idx].clone().addScaledVector(nors[idx], side*(HALF_W+2.6));
+    if(!clearOfRoad(p.x, p.z, HALF_W + 1.2)) continue; /* keep stacks off other parts of the road too */
     for(var t=0;t<3;t++){
       var tyre = new T.Mesh(new T.CylinderGeometry(1.05, 1.05, 0.55, 14), std(tyreCols[(i+t)%4], 0.8));
       tyre.position.set(p.x, 0.28 + t*0.56, p.z);
@@ -774,20 +835,32 @@ function makeTree(x, z, s){
   scene.add(gs);
 })();
 
-/* Boost pads */
-var PAD_IDX = [105, 285, 465];
+/* Boost pads — Kart Bros style: an orange chevron strip laid across
+   the MIDDLE of the road only. Plain road is left on BOTH sides, so
+   you can drive past a pad without boosting; the boost fires only
+   when the kart actually rolls over the strip itself. */
+var PAD_IDX = [330, 285, 465];
+BOOST_ZONES.forEach(function(z){ PAD_IDX.push(z.c); });
 PAD_IDX.forEach(function(pi, ix){ if(inJumpZone(pi, 6)) PAD_IDX[ix] = wrapIdx(pi + 52); });
 var pads = [];
 (function(){
-  var cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+  var cv = document.createElement('canvas'); cv.width = 128; cv.height = 96;
   var cx = cv.getContext('2d');
-  cx.clearRect(0,0,64,64);
-  cx.fillStyle = '#00e5ff';
-  cx.beginPath(); cx.moveTo(32,4); cx.lineTo(58,34); cx.lineTo(42,34); cx.lineTo(42,60); cx.lineTo(22,60); cx.lineTo(22,34); cx.lineTo(6,34); cx.closePath(); cx.fill();
+  var grad = cx.createLinearGradient(0, 0, 0, 96);
+  grad.addColorStop(0, '#ffb020'); grad.addColorStop(1, '#ff7b00');
+  cx.fillStyle = grad; cx.fillRect(0, 0, 128, 96);
+  cx.strokeStyle = 'rgba(255,255,255,0.85)'; cx.lineWidth = 5; cx.strokeRect(3, 3, 122, 90);
+  cx.fillStyle = '#ffffff';
+  [26, 64, 102].forEach(function(ccx){
+    cx.beginPath();
+    cx.moveTo(ccx - 15, 68); cx.lineTo(ccx, 28); cx.lineTo(ccx + 15, 68);
+    cx.lineTo(ccx + 6, 68); cx.lineTo(ccx, 45); cx.lineTo(ccx - 6, 68);
+    cx.closePath(); cx.fill();
+  });
   var tex = new T.CanvasTexture(cv);
   PAD_IDX.forEach(function(pi){
-    var m = new T.Mesh(new T.PlaneGeometry(7.5, 7.5),
-      new T.MeshBasicMaterial({ map:tex, transparent:true, opacity:0.92, depthWrite:false }));
+    var m = new T.Mesh(new T.PlaneGeometry(7, 5.6),
+      new T.MeshBasicMaterial({ map:tex, transparent:true, opacity:0.96, depthWrite:false }));
     m.rotation.x = -Math.PI/2;
     m.rotation.z = -Math.atan2(tans[pi].x, tans[pi].z);
     m.position.copy(pts[pi]); m.position.y = pts[pi].y + 0.07;
@@ -880,8 +953,8 @@ var RAIL_OFF = HALF_W + 1.15;     // where the rails sit (just outside the kerb)
   scene.add(posts);
 })();
 
-/* Embankment skirts under the raised road, long boost strips on the
-   straights, orange chevrons up the jump ramp, solid end faces where
+/* Embankment skirts under the raised road, orange chevrons up the
+   jump ramp, solid end faces where
    the road stops / resumes, and striped poles marking the jump. */
 var stripTex = null, rampTex = null;
 function arrowTexture(color){
@@ -935,11 +1008,6 @@ function stripMesh(i0, i1, halfW, tex, opacity){
     var m = new T.Mesh(g, new T.MeshStandardMaterial({ color:0x7c5a33, roughness:1, side:T.DoubleSide }));
     m.receiveShadow = true;
     scene.add(m);
-  });
-  /* long boost strips */
-  stripTex = arrowTexture('#00e5ff');
-  BOOST_ZONES.forEach(function(z){
-    stripMesh(z.c - Math.floor(z.len/2), z.c + Math.floor(z.len/2), 3.3, stripTex, 0.85);
   });
   /* orange chevrons up the ramp */
   rampTex = arrowTexture('#ff9f1a');
@@ -1080,11 +1148,63 @@ var RACERS = [
 ];
 var MAX_SPEED = 33, BOOST_SPEED = 47, GRASS_SPEED = 15;
 var karts = [];
+
+/* ---------- Floating name tags ----------
+   Every racer EXCEPT the local player gets a name plate floating
+   above their car: AI rivals show their character name, and in
+   online races the remote friends show the name they typed in.
+   The player's own kart deliberately gets NO tag. */
+function makeNameLabel(){
+  var cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 112;
+  var tex = new T.CanvasTexture(cv);
+  tex.minFilter = T.LinearFilter;
+  var sp = new T.Sprite(new T.SpriteMaterial({ map:tex, transparent:true, depthWrite:false }));
+  sp.scale.set(5.6, 1.22, 1);
+  sp.position.set(0, 3.05, 0);
+  sp.renderOrder = 10;
+  return { sprite:sp, canvas:cv, tex:tex, drawn:'' };
+}
+function drawNameLabel(k){
+  var lb = k.label;
+  if(!lb) return;
+  var name = String(k.def.name || 'PLAYER').toUpperCase();
+  if(lb.drawn === name) return;
+  lb.drawn = name;
+  var cx = lb.canvas.getContext('2d');
+  cx.clearRect(0, 0, 512, 112);
+  var size = 46;
+  cx.font = '800 ' + size + 'px "Baloo 2","Nunito",sans-serif';
+  while(cx.measureText(name).width > 428 && size > 22){
+    size -= 4;
+    cx.font = '800 ' + size + 'px "Baloo 2","Nunito",sans-serif';
+  }
+  var w = Math.min(cx.measureText(name).width + 58, 492), h = 68;
+  var x = (512 - w)/2, y = (112 - h)/2, r = h/2;
+  cx.beginPath();
+  cx.moveTo(x + r, y);
+  cx.lineTo(x + w - r, y); cx.arcTo(x + w, y, x + w, y + r, r);
+  cx.lineTo(x + w, y + h - r); cx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  cx.lineTo(x + r, y + h); cx.arcTo(x, y + h, x, y + h - r, r);
+  cx.lineTo(x, y + r); cx.arcTo(x, y, x + r, y, r);
+  cx.closePath();
+  cx.fillStyle = 'rgba(10,22,44,0.72)';
+  cx.fill();
+  cx.lineWidth = 4; cx.strokeStyle = 'rgba(255,255,255,0.9)'; cx.stroke();
+  cx.fillStyle = '#ffffff';
+  cx.textAlign = 'center'; cx.textBaseline = 'middle';
+  cx.shadowColor = 'rgba(0,0,0,0.55)'; cx.shadowBlur = 5; cx.shadowOffsetY = 2;
+  cx.fillText(name, 256, y + h/2 + 2);
+  lb.tex.needsUpdate = true;
+}
+
 function newKartState(def, slot){
   var built = makeKart(def.body, def.helmet);
   var rig = makeRescueRig();
+  var label = (slot === 0) ? null : makeNameLabel();   /* no tag above your own kart */
+  if(label) built.group.add(label.sprite);
   return {
-    def:def, mesh:built.group, wheels:built.wheels, bubble:built.bubble,
+    def:def, mesh:built.group, wheels:built.wheels, bubble:built.bubble, label:label,
     pos:new T.Vector3(), heading:0, speed:0, steerVis:0,
     idx:0, progress:0, startProgress:0, lap:1, finished:false, finishTime:0,
     drift:false, driftCharge:0, boostTime:0, starTime:0, spinTime:0, zapTime:0, shieldTime:0, sleepTime:0,
@@ -1098,6 +1218,10 @@ function newKartState(def, slot){
 }
 RACERS.forEach(function(def, i){ karts.push(newKartState(def, i)); });
 var player = karts[0];
+/* redraw the name tags once the Baloo 2 webfont arrives, so they use it too */
+if(document.fonts && document.fonts.ready){
+  document.fonts.ready.then(function(){ karts.forEach(function(k){ if(k.label) k.label.drawn = ''; }); });
+}
 
 function placeOnGrid(){
   /* grid slots just before the start line (idx 0) */
@@ -1134,6 +1258,7 @@ function syncKartMesh(k, dt){
     k.wheels[i].rotation.x = k.wheelSpin;
     if(i < 2) k.wheels[i].rotation.y = k.steerVis * 0.42;
   }
+  if(k.label) drawNameLabel(k);   /* refresh tag if the racer's name changed (online join/rename) */
   var s = k.zapTime > 0 ? 0.78 : 1;   /* lightning shrink! */
   if(k.starTime > 0) s = 1.06 + Math.sin(performance.now()*0.02)*0.03;
   k.mesh.scale.set(s, s, s);
@@ -2030,25 +2155,19 @@ function updateKart(k, dt, ctrl){
     if(k === player) finishRace();
   }
 
-  /* boost pads */
+  /* boost pads — the strip spans only the middle of the road, so the
+     boost fires ONLY when the kart is actually over the pad; passing
+     on either side (plain road) gives nothing */
   if(padsEnabled && k.padCooldown <= 0){
     for(var pi2=0; pi2<PAD_IDX.length; pi2++){
       var dd = Math.abs(wrapIdx(k.idx - PAD_IDX[pi2] + N/2) - N/2);
-      if(dd <= 3 && Math.abs(lat) < 4.2){
+      if(dd <= 3 && Math.abs(lat) < 3.9){
         k.boostTime = Math.max(k.boostTime, 0.85);
         k.padCooldown = 1.2;
         if(k === player) sfx('boost');
         burst(k.pos, 8, C_BLUE, 3, 2, 0.35);
         break;
       }
-    }
-  }
-
-  /* long boost strips — the boost stays alive while you ride one */
-  if(padsEnabled && inBoostZone(k.idx)){
-    if(k.boostTime < 0.22) k.boostTime = 0.22;
-    if(Math.random() < 0.35){
-      spawnP(k.pos.x - fwdX*1.8, k.pos.y + 0.3, k.pos.z - fwdZ*1.8, -fwdX*4, 0.8, -fwdZ*4, 0.3, C_BLUE, 0, 0.9);
     }
   }
 
